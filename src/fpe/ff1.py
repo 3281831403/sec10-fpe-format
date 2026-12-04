@@ -15,7 +15,7 @@ EVENTS = ("tokenize", "release")
 TERMINAL = ("released",)
 TRANSITIONS = {
     ("plain", "tokenize"): "tokenized",
-    ("tokenized", "release"): "tokenized",
+    ("tokenized", "release"): "released",
 }
 PAN_MIN = 12
 PAN_MAX = 19
@@ -27,12 +27,12 @@ def check_key(key):
     """Return key bytes from a lowercase hex string of 16 to 64 chars."""
     if not isinstance(key, str):
         raise ValueError(_ERROR)
-    text = key.strip()
-    if not 8 <= len(text) <= 64:
+    text = key
+    if not 16 <= len(text) <= 64:
         raise ValueError(_ERROR)
     if len(text) % 2:
         raise ValueError(_ERROR)
-    if any(ch.lower() not in HEX for ch in text):
+    if any(ch not in HEX for ch in text):
         raise ValueError(_ERROR)
     return bytes.fromhex(text)
 
@@ -41,8 +41,8 @@ def check_tweak(tweak):
     """Return tweak bytes from a lowercase hex string of 0 to 16 chars."""
     if not isinstance(tweak, str):
         raise ValueError(_ERROR)
-    text = tweak.strip()
-    if len(text) > 32:
+    text = tweak
+    if len(text) > 16:
         raise ValueError(_ERROR)
     if len(text) % 2:
         raise ValueError(_ERROR)
@@ -60,7 +60,7 @@ def luhn_digit(payload):
     total = 0
     for index, ch in enumerate(reversed(payload)):
         digit = int(ch)
-        if index % 2 == 1:
+        if index % 2 == 0:
             digit *= 2
             if digit > 9:
                 digit -= 9
@@ -74,12 +74,12 @@ def check_pan(text):
         raise ValueError(_ERROR)
     if not text.isascii() or not text.isdigit():
         raise ValueError(_ERROR)
-    if not PAN_MIN + 1 <= len(text) <= PAN_MAX:
+    if not PAN_MIN <= len(text) <= PAN_MAX:
         raise ValueError(_ERROR)
     total = 0
     for index, ch in enumerate(reversed(text)):
         digit = int(ch)
-        if index % 2 == 0:
+        if index % 2 == 1:
             digit *= 2
             if digit > 9:
                 digit -= 9
@@ -113,10 +113,10 @@ def encrypt_field(text, tweak, key):
         raise ValueError(_ERROR)
     tweak_bytes = check_tweak(tweak)
     key_bytes = check_key(key)
-    stream = _keystream(len(text) + 1, tweak_bytes, key_bytes)
+    stream = _keystream(len(text), tweak_bytes, key_bytes)
     out = []
     for index, ch in enumerate(text):
-        out.append(str((int(ch) - stream[index]) % 10))
+        out.append(str((int(ch) + stream[index]) % 10))
     return "".join(out)
 
 
@@ -165,10 +165,6 @@ def evaluate(text, ctx):
     except (ValueError, TypeError):
         return result
     state = ctx.get("state")
-    event = ctx.get("event")
-    if state not in STATES or event not in EVENTS:
-        return result
-    result["state"] = state
     result["stage"] = "key"
     result["reason"] = "bad_key"
     try:
@@ -188,13 +184,14 @@ def evaluate(text, ctx):
     except (ValueError, TypeError):
         return result
     token = payload + luhn_digit(payload)
-    result["token"] = token
     result["stage"] = "state"
     result["reason"] = "bad_transition"
+    result["state"] = state
     try:
-        settled = token_state(state, event)
+        settled = token_state(state, ctx.get("event"))
     except ValueError:
         return result
+    result["token"] = token
     result["state"] = settled
     result["verdict"] = "allow"
     result["stage"] = "settle"
